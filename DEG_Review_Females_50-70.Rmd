@@ -1,0 +1,130 @@
+---
+title: "DEG_Review_Females_50-70"
+output: html_document
+---
+
+```{r}
+BiocManager::install("DESeq2")
+BiocManager::install("tibble")
+BiocManager::install("tidyverse")
+```
+
+
+```{r}
+library(DESeq2)
+library(tibble)
+library(tidyverse)
+library(ggplot2)
+```
+
+
+```{r}
+source("ExtendedMetaCols.R")
+```
+
+
+```{r}
+metadata <- read.csv("/Volumes/Elements/PPMI_Project_133_RNASeq/metadata.csv", row.names=1)
+metaDataIR3 <- read.csv("/Volumes/Elements/PPMI_Project_133_RNASeq/metaDataIR3.csv", row.names=1)
+counts <-  read.csv("/Volumes/Elements/PPMI_Project_133_RNASeq/counts_matrix.csv", row.names=1)
+```
+
+```{r}
+gender <- "Female"
+age_group <- "50-70"
+```
+
+```{r}
+metaDataIR3$HudAlphaID <- rownames(metaDataIR3)
+mergeCols <- append(meta_qty_cols, "HudAlphaID")
+metadata <- merge(metadata, metaDataIR3[, mergeCols])
+rownames(metadata) <- metadata$Sample
+```
+
+
+```{r}
+dds <- DESeqDataSetFromMatrix(
+  t(counts),
+  metadata,
+  design = ~ 1
+)
+```
+
+```{r}
+dds <- estimateSizeFactors(dds)
+dds <- dds[, dds$Diagnosis %in% c("PD", "Control")]
+```
+
+
+```{r}
+dds <- dds[, dds$Gender == gender & dds$Diagnosis %in% c("PD", "Control")]
+```
+
+
+```{r}
+dds <- dds[, dds$Age_Group == age_group]
+```
+
+
+```{r}
+gc(full=T)
+```
+
+```{r}
+col_data <- colData(dds)
+col_data$Diagnosis <- as.factor(col_data$Diagnosis)
+col_data$Visit <- as.factor(col_data$Visit)
+colData(dds) <- col_data
+```
+
+```{r}
+results <- list()
+p_values <- numeric()
+metric_names <- character()
+
+for(metric in meta_qty_cols) {
+  if(metric %in% colnames(colData(dds))) {
+    formula <- as.formula(paste(metric, "~ Diagnosis"))
+    lm_result <- lm(formula, data = colData(dds))
+    anova_result <- anova(lm_result)
+    # test_result <- t.test(formula, data = colData(dds))
+    
+    diagnosis_p <- anova_result["Diagnosis", "Pr(>F)"]
+    p_values <- c(p_values, diagnosis_p)
+    metric_names <- c(metric_names, metric)
+    
+    results[[metric]] <- c(
+      # p_value = test_result$p.value,
+      p_value = anova_result["Diagnosis", "Pr(>F)"],
+      control_mean = mean(colData(dds)[colData(dds)$Diagnosis == "Control", metric], na.rm = TRUE),
+      pd_mean = mean(colData(dds)[colData(dds)$Diagnosis == "PD", metric], na.rm = TRUE),
+      visit_p_value = anova_result["Visit", "Pr(>F)"]
+    )
+  }
+}
+
+fdr_adjusted <- p.adjust(p_values, method = "fdr")
+names(fdr_adjusted) <- metric_names
+
+for(metric in metric_names) {
+  results[[metric]] <- c(
+    results[[metric]],
+    fdr_p_value = fdr_adjusted[metric]
+  )
+}
+
+fdr_results <- data.frame(
+  metric = metric_names,
+  raw_p_value = p_values,
+  fdr_p_value = fdr_adjusted,
+  significant = fdr_adjusted < 0.05
+)
+write.csv(fdr_results, paste("./potential_confounder_", gender, "_", age_group, "_t_test_stat_sign.csv", sep=""), row.names=T, col.names=T)
+fdr_results
+
+```
+
+
+```{r}
+
+```
